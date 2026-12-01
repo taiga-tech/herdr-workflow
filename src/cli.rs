@@ -178,6 +178,7 @@ pub fn execute_from_environment(command: &Command) -> (i32, String) {
     if matches!(command, Command::Schema { .. }) {
         return execute(command);
     }
+    let command = &with_base(command, crate::herdr::invocation_base().as_deref());
     let plugin_config = match plugin::load_from_env() {
         Ok(config) => config,
         Err(err) => {
@@ -194,6 +195,15 @@ pub fn execute_from_environment(command: &Command) -> (i32, String) {
         }
     };
     execute_with_plugin_config(command, &plugin_config)
+}
+
+/// 設定パスの相対指定を`base`(Herdrプラグインから起動されたときの対象workspace)基準にする。
+fn with_base(command: &Command, base: Option<&std::path::Path>) -> Command {
+    let mut command = command.clone();
+    if let Command::Validate { config, .. } | Command::Plan { config, .. } = &mut command {
+        *config = crate::herdr::rebase(base, std::mem::take(config));
+    }
+    command
 }
 
 pub fn execute_with_plugin_config(

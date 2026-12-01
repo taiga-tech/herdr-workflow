@@ -50,15 +50,20 @@ impl Env {
     }
 
     fn cli_with(&self, args: &[&str], envs: &[(&str, &str)]) -> Output {
+        self.cli_in(&self.root.join("work"), args, envs)
+    }
+
+    fn cli_in(&self, cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_herdr-workflow"))
             .args(args)
             // Herdrのペイン内で試験を実行しても、実機のHerdrへ接続しないようにする。
             .env_remove("HERDR_SOCKET_PATH")
             .env_remove("HERDR_PLUGIN_CONFIG_DIR")
+            .env_remove("HERDR_PLUGIN_CONTEXT_JSON")
             .envs(envs.iter().copied())
             .env("HERDR_WORKFLOW_STATE_DIR", &self.state)
             .env("HERDR_WORKFLOW_BIN", env!("CARGO_BIN_EXE_herdr-workflow"))
-            .current_dir(self.root.join("work"))
+            .current_dir(cwd)
             .output()
             .unwrap()
     }
@@ -122,6 +127,43 @@ fn run_target_reports_success_and_logs() {
     let status = env.cli(&["status", &run_id, "--json"]);
     let status: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
     assert_eq!(status["tasks"]["setup"]["runtime"]["state"], "succeeded");
+}
+
+#[test]
+fn plugin_invocations_resolve_relative_paths_from_the_workspace_cwd() {
+    // Herdrはaction・paneをプラグインのディレクトリで起動し、対象workspaceを
+    // HERDR_PLUGIN_CONTEXT_JSONのworkspace_cwdで渡す(Herdr v0.9.5の実機で確認)。
+    let env = Env::new();
+    let config = env.write_workflow(&job("mark", "touch ran", ""), "");
+    let work = env.root.join("work");
+    std::fs::create_dir_all(work.join(".herdr")).unwrap();
+    std::fs::copy(&config, work.join(".herdr/workflow.yaml")).unwrap();
+    let plugin_root = env.root.join("plugin");
+    std::fs::create_dir_all(&plugin_root).unwrap();
+    let context =
+        serde_json::json!({ "workspace_id": "w1", "workspace_cwd": path(&work) }).to_string();
+    let context = [("HERDR_PLUGIN_CONTEXT_JSON", context.as_str())];
+
+    let validate = env.cli_in(&plugin_root, &["validate"], &context);
+    assert_eq!(validate.status.code(), Some(0), "{validate:?}");
+    let without_context = env.cli_in(&plugin_root, &["validate"], &[]);
+    assert_eq!(
+        without_context.status.code(),
+        Some(2),
+        "{without_context:?}"
+    );
+
+    let run = env.cli_in(
+        &plugin_root,
+        &["run", "--target", "mark", "--json"],
+        &context,
+    );
+    assert_eq!(run.status.code(), Some(0), "{run:?}");
+    assert!(
+        work.join("ran").exists(),
+        "the workspace checkout is the target"
+    );
+    assert!(!plugin_root.join("ran").exists());
 }
 
 #[test]

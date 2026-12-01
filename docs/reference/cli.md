@@ -87,6 +87,8 @@ herdr-workflow stop RUN_ID
 
 Herdr actionは`up / status / stop / validate / cleanup-review`を入口とし(`validate`・`status`・`stop`・`cleanup-review`はactionとして登録した。`stop --current`は`HERDR_WORKSPACE_ID`のworkspaceで稼働中のRunを停止し、`cleanup plan --current`はそのworkspaceの最新のRunの削除候補を表示する。`up`は入力を尋ねる端末画面`[[panes]]`(`up --herdr --interactive`)として登録した。`--interactive`は指定されていない入力を端末で尋ね、既定値のある入力は空のまま確定すると既定値を使う)、実処理は同じCLIとCoordinatorへ集約する。選択式の操作は、manifestで宣言した端末画面を開いて入力を受け取る。
 
+Herdrはactionと端末画面をプラグインのディレクトリで起動する。そのため、`HERDR_PLUGIN_CONTEXT_JSON`の`workspace_cwd`が絶対パスで渡された場合は、`validate`・`plan`・`run`・`up`・`attach`などの相対パス(既定の`.herdr/workflow.yaml`と`--checkout`の既定値`.`を含む)をそのworkspaceの作業ディレクトリ基準で解決する。この変数がない場合はプロセスの作業ディレクトリ基準のままとする。[S1](sources.md#s1)
+
 `herdr-plugin.toml`(Herdr v0.9.0で実機確認済み。[S1](../reference/sources.md#s1)[S2](../reference/sources.md#s2))は、1エントリごとに`id`・`title`・`command`(argv形式)・`contexts`(`global`/`workspace`/`tab`/`pane`/`selection`)を持つ`[[actions]]`でHerdr actionを宣言する。Herdr側はaction idを`<plugin_id>.<id>`へ修飾するため、manifest内のidは`.`を含まない`[A-Za-z0-9:_-]`にする。選択式の端末画面は`[[panes]]`(`id`・`title`・`command`・`placement`)で宣言し、`placement`は`overlay`(既定)/`popup`/`split`/`tab`/`zoomed`から選ぶ。manifestの`min_herdr_version`はセマンティックバージョニング文字列の必須フィールドで、Herdrは指定バージョンより古い自分自身へのlink/installを拒否する。対応下限の具体的な値は互換性試験後に決める。
 
 ## 関連文書

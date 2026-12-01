@@ -24,6 +24,8 @@ Herdr連携のRunは、集計値(`flow_state`・`flow_running`・`flow_failed`�
 
 対話コマンド用の`runner: pty`と、端末として接続する`term`を追加した(Q04、ADR-0008)。キー入力、Ctrl+C、端末サイズの変更が子プロセスへ届き、切り離しても子プロセスは止まらない。Herdr連携では対話タスクのログpaneが端末になる。
 
+Herdrの`validate` actionと`up`の端末画面が、対象workspaceではなくプラグインのディレクトリの設定・checkoutを使っていた不具合を直した。Herdrから起動されたときは、相対パスを`HERDR_PLUGIN_CONTEXT_JSON`の`workspace_cwd`基準で解決する。
+
 ブランチ名で構成を選ぶ`profiles`と、他のHerdrプラグインのactionを実行して実行記録で完了を確かめる`herdrAction`を追加した(Q08)。`doctor`は同じworktreeイベントに反応する他のプラグインを警告する。
 
 ## 文書版0.2 — 2026-09-12

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::config::model::TaskId;
 use crate::config::{load, plugin};
 use crate::coordinator::{self, Client, CoordinatorError};
+use crate::herdr;
 use crate::plan::compile;
 use crate::runtime::engine::{RunOutcome, RunPhase, TaskKind, TaskSnapshot};
 use crate::runtime::logs::{self, Stream};
@@ -78,6 +79,23 @@ struct Args {
     /// `resume`・`retry`で検出した変更を確認済みとして続ける。
     yes: bool,
     idle_exit: Option<u64>,
+    /// 相対パスの基準(Herdrプラグインのaction・paneでは対象workspaceの作業ディレクトリ)。
+    base: Option<PathBuf>,
+}
+
+impl Args {
+    fn config_path(&self) -> PathBuf {
+        let config = self
+            .config
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(".herdr/workflow.yaml"));
+        herdr::rebase(self.base.as_deref(), config)
+    }
+
+    fn checkout_path(&self) -> PathBuf {
+        let checkout = self.checkout.clone().unwrap_or_else(|| PathBuf::from("."));
+        herdr::rebase(self.base.as_deref(), checkout)
+    }
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -155,13 +173,14 @@ pub fn main(args: &[String]) -> i32 {
     let Some((subcommand, rest)) = args.split_first() else {
         return EXIT_CONFIG;
     };
-    let parsed = match parse(rest) {
+    let mut parsed = match parse(rest) {
         Ok(parsed) => parsed,
         Err(message) => {
             eprint_error(rest.iter().any(|arg| arg == "--json"), "cli", &message);
             return EXIT_CONFIG;
         }
     };
+    parsed.base = herdr::invocation_base();
     let state = match StateDir::open_default() {
         Ok(state) => state,
         Err(error) => {
@@ -259,10 +278,7 @@ fn start_main(state: &StateDir, args: &Args, follow: bool) -> i32 {
         eprint_error(args.json, "cli", "run requires --target TASK");
         return EXIT_CONFIG;
     }
-    let config = args
-        .config
-        .clone()
-        .unwrap_or_else(|| PathBuf::from(".herdr/workflow.yaml"));
+    let config = args.config_path();
     let plugin_config = match plugin::load_from_env() {
         Ok(config) => config,
         Err(error) => {
@@ -306,7 +322,7 @@ fn start_main(state: &StateDir, args: &Args, follow: bool) -> i32 {
             return EXIT_CONFIG;
         }
     }
-    let checkout = args.checkout.clone().unwrap_or_else(|| PathBuf::from("."));
+    let checkout = args.checkout_path();
     let checkout = std::fs::canonicalize(&checkout).unwrap_or(checkout);
     let config_path = std::fs::canonicalize(&config).unwrap_or(config);
 
@@ -1210,10 +1226,7 @@ fn doctor_main(state: &StateDir, args: &Args) -> i32 {
 }
 
 fn read_config(args: &Args) -> Result<(PathBuf, String, plugin::PluginConfig), i32> {
-    let config = args
-        .config
-        .clone()
-        .unwrap_or_else(|| PathBuf::from(".herdr/workflow.yaml"));
+    let config = args.config_path();
     let plugin_config = plugin::load_from_env().map_err(|error| {
         eprint_error(args.json, "plugin-config", &error.to_string());
         EXIT_CONFIG

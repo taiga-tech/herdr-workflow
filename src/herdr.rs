@@ -18,6 +18,37 @@ use crate::plan::layout::{SplitDirection, SplitNode};
 
 pub const METADATA_SOURCE: &str = "herdr-workflow";
 
+/// Herdrがプラグインのaction・paneへ渡す呼び出し文脈の環境変数。
+pub const PLUGIN_CONTEXT_ENV: &str = "HERDR_PLUGIN_CONTEXT_JSON";
+
+/// 呼び出し文脈の`workspace_cwd`(対象workspaceの作業ディレクトリ)。絶対パスだけを受け付ける。
+#[must_use]
+pub fn plugin_workspace_cwd(context_json: &str) -> Option<PathBuf> {
+    let value: Value = serde_json::from_str(context_json).ok()?;
+    let path = PathBuf::from(value.get("workspace_cwd")?.as_str()?);
+    path.is_absolute().then_some(path)
+}
+
+/// 相対パスを解決する基準。Herdr v0.9.5はプラグインのaction・paneをプラグインの
+/// ディレクトリで起動するため、その場合は対象workspaceの作業ディレクトリを基準にする。
+/// それ以外はプロセスの作業ディレクトリ(`None`)を使う。
+#[must_use]
+pub fn invocation_base() -> Option<PathBuf> {
+    std::env::var(PLUGIN_CONTEXT_ENV)
+        .ok()
+        .as_deref()
+        .and_then(plugin_workspace_cwd)
+}
+
+/// `base`があれば相対パスをその下に置き換える。絶対パスはそのまま返す。
+#[must_use]
+pub fn rebase(base: Option<&Path>, path: PathBuf) -> PathBuf {
+    match base {
+        Some(base) if path.is_relative() => base.join(path),
+        _ => path,
+    }
+}
+
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum HerdrError {
     #[error("HERDR_SOCKET_PATH is not set; run inside Herdr or use a headless command")]
@@ -575,6 +606,30 @@ mod tests {
     use super::fake::FakeHerdr;
     use super::*;
     use crate::runtime::state_dir::test_support::TempDir;
+
+    #[test]
+    fn plugin_context_gives_the_workspace_cwd_as_the_relative_path_base() {
+        // Herdr v0.9.5のaction・paneが受け取った値の形(実機で確認)。
+        let context = r#"{"workspace_id":"w2","workspace_label":"repo","workspace_cwd":"/work/repo","tab_id":"w2:t1","focused_pane_id":"w2:p1","focused_pane_cwd":"/work/repo/sub","invocation_source":"cli"}"#;
+        let base = plugin_workspace_cwd(context);
+        assert_eq!(base, Some(PathBuf::from("/work/repo")));
+        assert_eq!(
+            rebase(base.as_deref(), PathBuf::from(".herdr/workflow.yaml")),
+            PathBuf::from("/work/repo/.herdr/workflow.yaml")
+        );
+        assert_eq!(
+            rebase(base.as_deref(), PathBuf::from("/abs/wf.yaml")),
+            PathBuf::from("/abs/wf.yaml")
+        );
+        assert_eq!(
+            rebase(None, PathBuf::from(".")),
+            PathBuf::from("."),
+            "Herdrの外では作業ディレクトリ基準のまま"
+        );
+        for broken in ["", "{}", r#"{"workspace_cwd":"relative"}"#, "not json"] {
+            assert_eq!(plugin_workspace_cwd(broken), None, "{broken}");
+        }
+    }
 
     #[test]
     fn plugins_reacting_to_the_same_worktree_events_are_listed() {
