@@ -425,9 +425,34 @@ fn validate_wait_for(task_id: &TaskId, wait_for: &WaitFor) -> Result<(), Validat
         task: task_id.clone(),
         field,
     };
+    // 0は、失敗した確認でreadyにする(連続成功0回)か、待たずに確認を繰り返す。
+    let probe_timing = |timeout: u64, interval: u64, successes: u32| {
+        if timeout == 0 {
+            return Err(zero("timeoutSeconds"));
+        }
+        if interval == 0 {
+            return Err(zero("intervalMilliseconds"));
+        }
+        if successes == 0 {
+            return Err(zero("consecutiveSuccesses"));
+        }
+        Ok(())
+    };
     let monitor = match wait_for {
-        // httpの既存キーは従来どおり型の範囲だけを検査し、追加したmonitorだけを確認する。
-        WaitFor::Http { monitor, .. } => monitor,
+        WaitFor::Http {
+            timeout_seconds,
+            interval_milliseconds,
+            consecutive_successes,
+            monitor,
+            ..
+        } => {
+            probe_timing(
+                *timeout_seconds,
+                *interval_milliseconds,
+                *consecutive_successes,
+            )?;
+            monitor
+        }
         WaitFor::Tcp {
             port,
             timeout_seconds,
@@ -436,15 +461,11 @@ fn validate_wait_for(task_id: &TaskId, wait_for: &WaitFor) -> Result<(), Validat
             monitor,
             ..
         } => {
-            if *timeout_seconds == 0 {
-                return Err(zero("timeoutSeconds"));
-            }
-            if *interval_milliseconds == 0 {
-                return Err(zero("intervalMilliseconds"));
-            }
-            if *consecutive_successes == 0 {
-                return Err(zero("consecutiveSuccesses"));
-            }
+            probe_timing(
+                *timeout_seconds,
+                *interval_milliseconds,
+                *consecutive_successes,
+            )?;
             // 値置換を含む文字列は置換後にsubstitute_allで検査する。
             if let PortValue::Number(number) = port
                 && !(1_i64..=65_535).contains(number)
@@ -1233,6 +1254,26 @@ mod q11_tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn zero_http_probe_values_are_rejected() {
+        for field in [
+            "timeoutSeconds",
+            "intervalMilliseconds",
+            "consecutiveSuccesses",
+        ] {
+            let yaml = with_server_wait_for(
+                &SERVER_HTTP_BASE.replace(&format!("{field}: "), &format!("{field}: 0 # ")),
+            );
+            assert!(
+                matches!(
+                    validate_yaml(&yaml),
+                    Err(ValidateError::ZeroWaitForValue { field: f, .. }) if f == field
+                ),
+                "{field}"
+            );
+        }
     }
 
     #[test]
