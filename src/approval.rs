@@ -243,6 +243,24 @@ pub fn parse_worktree_event(json: &str) -> Option<WorktreeEvent> {
     })
 }
 
+/// `up --herdr`が作成要求中のworktreeの受付記録。作成が終われば成否にかかわらず消す。
+#[must_use]
+pub fn pending_creation_key(repo: &str, branch: &str) -> String {
+    format!("pending:{repo}:{branch}")
+}
+
+/// `up --herdr`が作成したcheckoutの受付記録。同じパスに作り直すと世代が変わり、
+/// 新しいcheckoutのイベントは通常どおり受け付ける。
+#[must_use]
+pub fn created_checkout_key(checkout: &Path) -> String {
+    let checkout = std::fs::canonicalize(checkout).unwrap_or_else(|_| checkout.to_path_buf());
+    format!(
+        "created:{}:{}",
+        checkout.display(),
+        crate::runtime::fingerprint::checkout_generation(&checkout)
+    )
+}
+
 /// 自動受付の重複判定キー(checkout世代＋workflow＋設定ハッシュ)。同じパスに作り直された
 /// checkoutは、ディレクトリのinodeと作成時刻(取得できる場合)で別の世代として扱う。
 /// 中身の変更で変わるctimeやmtimeは使わない。

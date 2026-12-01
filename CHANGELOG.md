@@ -28,6 +28,8 @@ Herdrの`validate` actionと`up`の端末画面が、対象workspaceではなく
 
 `files.copy`の一時ファイルとバックアップを、既存の名前と重ならないよう排他作成するようにした。これまでは固定名を使っていたため、同名の既存ファイルを上書きし、symlinkならcheckout外のファイルへ書き込むおそれがあった。
 
+`up --herdr`が作成要求したブランチの記録が残り続け、そのブランチの以後の`worktree.created`・`worktree.opened`イベントを無視していた不具合を直した。作成中の記録は作成要求の応答後に消し、作成したcheckoutはパスとディレクトリ世代で識別する。
+
 `waitFor`の`http`も、`tcp`と同じく`timeoutSeconds`・`intervalMilliseconds`・`consecutiveSuccesses`に`1`以上を求める。これまでは`consecutiveSuccesses: 0`で失敗した確認でもreadyになっていた。`0`を指定した既存の設定は検証で拒否される。
 
 ブランチ名で構成を選ぶ`profiles`と、他のHerdrプラグインのactionを実行して実行記録で完了を確かめる`herdrAction`を追加した(Q08)。`doctor`は同じworktreeイベントに反応する他のプラグインを警告する。

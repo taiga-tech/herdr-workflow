@@ -485,6 +485,13 @@ impl Store {
             .is_some()
     }
 
+    /// 受付記録を保留の有無にかかわらず取り除く。
+    pub fn remove_acceptance(&self, key: &str) -> Result<(), StoreError> {
+        self.conn
+            .execute("DELETE FROM acceptances WHERE key = ?1", params![key])?;
+        Ok(())
+    }
+
     /// 保留していた受付を、承認後の再受付のために取り除く。
     pub fn release_held(&self, key: &str) -> Result<(), StoreError> {
         self.conn.execute(

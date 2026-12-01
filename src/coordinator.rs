@@ -622,9 +622,13 @@ fn start_engine(shared: &Arc<Shared>, start: StartSpec) -> Result<Value, ErrorBo
                     ),
                 });
             }
-            // 自分の作成要求から届くworktree.createdを別Runとして扱わない(T12)。
-            if let Ok(store) = Store::open(&shared.state.db_path()) {
-                let _ = store.accept_once(&format!("pending:{repo}:{branch}"), None);
+            // 自分の作成要求から届くworktree.createdを別Runとして扱わない(T12)。作成中は
+            // ブランチ単位の記録で、作成後は作成したcheckoutの世代単位の記録で識別する。
+            // ブランチ単位の記録は成否にかかわらず消し、以後の同じブランチのイベントを妨げない。
+            let store = Store::open(&shared.state.db_path()).ok();
+            let pending = crate::approval::pending_creation_key(&repo, &branch);
+            if let Some(store) = &store {
+                let _ = store.accept_once(&pending, None);
             }
             let mut client = crate::herdr::HerdrClient::new(socket);
             let label = labels
@@ -637,8 +641,15 @@ fn start_engine(shared: &Arc<Shared>, start: StartSpec) -> Result<Value, ErrorBo
                 &branch,
                 labels.get("worktree.base").map(String::as_str),
                 &label,
-            )
-            .map_err(herdr_error)?;
+            );
+            if let Some(store) = &store {
+                if let Ok(created) = &created {
+                    let _ = store
+                        .accept_once(&crate::approval::created_checkout_key(&created.path), None);
+                }
+                let _ = store.remove_acceptance(&pending);
+            }
+            let created = created.map_err(herdr_error)?;
             start.record.checkout = created.path;
             start.record.owned_workspace = Some(created.workspace_id.clone());
             workspace_id = Some(created.workspace_id);
@@ -1895,9 +1906,16 @@ mod tests {
         assert_eq!(log_pane["command"][1], "logs");
         assert_eq!(requests[2]["params"]["name"], "developer");
         assert_eq!(requests[2]["params"]["kind"], "claude");
-        // 自分の作成要求は保留記録で識別でき、イベントで別Runを増やさない(T12)。
+        // 自分の作成要求は作成したcheckoutの記録で識別でき、イベントで別Runを増やさない(T12)。
+        // ブランチ単位の作成中の記録は残さない。
         let repo_key = crate::approval::repo_key(&repo);
-        assert!(store.acceptance_exists(&format!("pending:{repo_key}:feature/x")));
+        assert!(
+            !store.acceptance_exists(&crate::approval::pending_creation_key(
+                &repo_key,
+                "feature/x"
+            ))
+        );
+        assert!(store.acceptance_exists(&crate::approval::created_checkout_key(&wt)));
         let _ = std::fs::remove_file(socket);
     }
 

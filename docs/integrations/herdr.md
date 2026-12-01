@@ -71,7 +71,7 @@ developer     running     ready      observed: idle
 
 `up --herdr`(または`attach --herdr`)では、要求元の`HERDR_SOCKET_PATH`へ1行1要求のJSONで次のメソッドを送る(`src/herdr.rs`)。
 
-1. `worktree.mode: create`なら`worktree.create`(`cwd`、`branch`、`base`、`label`、`focus: false`)。応答の`workspace.workspace_id`と`worktree.path`を使い、workspaceを別途作らない。送る前に`pending:<repo>:<branch>`の受付記録を残し、このworktreeの`worktree.created`イベントでは別Runを開始しない(T12)。`attach`では要求元の`HERDR_WORKSPACE_ID`を使う。
+1. `worktree.mode: create`なら`worktree.create`(`cwd`、`branch`、`base`、`label`、`focus: false`)。応答の`workspace.workspace_id`と`worktree.path`を使い、workspaceを別途作らない。送る前に`pending:<repo>:<branch>`の受付記録を残し、応答を受けたら成否にかかわらず消す。作成に成功したら、作成したcheckoutのパスとディレクトリ世代の受付記録を残す。この二つのどちらかに当たる`worktree.created`・`worktree.opened`イベントでは別Runを開始しない(T12)。同じパスに作り直したcheckoutは世代が変わるため、通常どおり受け付ける。`attach`では要求元の`HERDR_WORKSPACE_ID`を使う。
 2. 初期化対象のjobが成功した後、設定のtabごとに`layout.apply`(`workspace_id`、`tab_label`、`focus: false`、`root`)を送る。`tab_id`は渡さず、既存のtabを置換しない。分割木の比率は`firstSpan / totalSpan`とする。ログpaneは`herdr-workflow logs RUN --task TASK --follow --keep`(`runner: pty`のタスクでは端末として接続する`herdr-workflow term RUN --task TASK --keep`、[対話コマンド](../specs/execution.md#interactive))、状態paneは`herdr-workflow status RUN --watch --keep`を`command`として起動し(Runの終了後も終えず、`resume`・`retry`の新しいAttemptを表示し続ける)、Shell・Agentのpaneはコマンドなしのshellとする。応答の`layout.root`の葉の順序で設定のpane IDとHerdrのpane IDを対応づける。
 3. Agent paneでは`agent.start`(`name`、`kind`、`pane_id`)を送る。プロンプトは送らない。Agentの依存先は初期化対象に限る。
 4. `workspace.report_metadata`で`flow_state`を報告する(失敗しても実行は続ける)。

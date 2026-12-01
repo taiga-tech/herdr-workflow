@@ -1392,11 +1392,13 @@ fn hook_main(state: &StateDir, args: &Args) -> i32 {
     let hash = crate::approval::config_hash(&text, &plugin_config);
     let repo = crate::approval::repo_key(&primary);
     let key = crate::approval::acceptance_key(&checkout, &spec.name, &hash);
-    // `up --herdr`が作成要求したworktreeのイベントは、そのRunへ関連づけて別Runを増やさない(T12)。
-    if let Some(branch) = &event.branch
-        && Store::open(&state.db_path())
-            .is_ok_and(|store| store.acceptance_exists(&format!("pending:{repo}:{branch}")))
-    {
+    // `up --herdr`が作成中・作成済みのworktreeのイベントでは別Runを増やさない(T12)。
+    // 作成済みの記録はcheckoutの世代単位なので、同じパスに作り直せば通常どおり受け付ける。
+    if Store::open(&state.db_path()).is_ok_and(|store| {
+        event.branch.as_ref().is_some_and(|branch| {
+            store.acceptance_exists(&crate::approval::pending_creation_key(&repo, branch))
+        }) || store.acceptance_exists(&crate::approval::created_checkout_key(&checkout))
+    }) {
         println!("worktree was created by herdr-workflow up; not started again");
         return EXIT_OK;
     }
