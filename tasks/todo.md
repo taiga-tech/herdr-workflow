@@ -568,3 +568,21 @@ Q11で決めたキーを`WorkflowSpec`と意味検証へ追加し、設定例と
 
 - `cargo fmt`・`clippy -D warnings`・`cargo test --locked`がRust 1.93.1と1.97.0で成功。文書検査(通常・移行監査)とprettierも成功。
 - 擬似端末の試験は8回連続、`term`の結合試験は5回連続で成功した。
+
+## PR #5のCodexレビュー指摘(4件)への対応
+
+利用者の判断：4件とも直す。`maxLiveAgents`は上限を超えるRunを外部操作の前に拒否する。
+
+- [x] P1 `files.copy`:一時ファイルとバックアップを重複しない名前で排他作成し、既存のファイル・symlinkを上書きも追跡もしない
+- [x] P1 `maxLiveAgents`:`prepare_run`で起動するAgent数を確かめ、超えたら`TooManyAgents`で拒否する
+- [x] P2 `pending:`記録:作成要求の応答後に成否にかかわらず消し、作成したcheckoutはパスとディレクトリ世代の記録で識別する
+- [x] P2 HTTPのreadiness:`timeoutSeconds`・`intervalMilliseconds`・`consecutiveSuccesses`に`1`以上を求める
+- [x] fmt・clippy・test・文書検査
+- [x] 指摘ごとのコミット(f7f877c、e066feb、d93bb75、31cf6ce)
+
+### レビュー
+
+- `cargo fmt`・`clippy -D warnings`・`cargo test --locked`(単体287件、統合16＋3＋8件)、文書検査、prettierが成功。中間の各コミットも単独でclippyと試験が通る。Rust 1.93.1だけで確認し、1.97.0では未確認。
+- `maxLiveAgents`の試験は当初、設定例に`worktree`・`bootstrap`が足りず失敗したため直した。
+- worktreeの作成要求が失敗したときに`pending:`の記録が消えることは、試験で確かめていない。
+- Herdr実機での確認は行っていない。
