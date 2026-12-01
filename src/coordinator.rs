@@ -1919,6 +1919,65 @@ mod tests {
         let _ = std::fs::remove_file(socket);
     }
 
+    #[test]
+    fn herdr_up_rejects_more_agents_than_max_live_agents_before_any_herdr_call() {
+        use crate::herdr::fake::FakeHerdr;
+        use crate::runtime::git::test_repo::init;
+        use crate::runtime::state_dir::test_support::TempDir;
+
+        let tmp = TempDir::new("coord-agent-limit");
+        let repo = init(&tmp.0.join("repo"));
+        std::fs::create_dir_all(repo.join(".herdr")).unwrap();
+        let agent =
+            |id: &str| format!("  {id}:\n    type: agent\n    agent:\n      kind: claude\n");
+        let pane = |id: &str, column: u32| {
+            format!(
+                "        - id: {id}\n          label: {id}\n          view: {{ type: agent, task: {id} }}\n          placement: {{ column: {column}, row: 1 }}\n"
+            )
+        };
+        let workflow = format!(
+            "version: 1\nname: t\ninputs:\n  branch:\n    type: string\n    required: true\nworktree:\n  mode: create\n  branch: '${{inputs.branch}}'\n  base: main\nbootstrap:\n  targets: [init]\nexecution:\n  maxLiveAgents: 1\ntasks:\n  init:\n    type: command\n    lifecycle: job\n    runner: supervised\n    argv: [/bin/true]\n{}{}workspace:\n  label: t\n  tabs:\n    - id: dev\n      label: dev\n      layout: {{ type: grid, columns: 2, rows: 1 }}\n      panes:\n{}{}",
+            agent("developer"),
+            agent("reviewer"),
+            pane("developer", 1),
+            pane("reviewer", 2),
+        );
+        let config = repo.join(".herdr/workflow.yaml");
+        std::fs::write(&config, &workflow).unwrap();
+        let socket = PathBuf::from(format!("/tmp/hwf-limit-{}.sock", std::process::id()));
+        let fake = FakeHerdr::start(socket.clone(), repo.clone());
+
+        let shared = Arc::new(Shared {
+            state: StateDir::open(tmp.0.join("state")).unwrap(),
+            runner: crate::runtime::runner::Launcher::Thread,
+            runs: Mutex::new(HashMap::new()),
+            last_activity: Mutex::new(Instant::now()),
+            shutdown: AtomicBool::new(false),
+        });
+        let mut env = current_env();
+        env.insert(
+            "HERDR_SOCKET_PATH".to_string(),
+            socket.display().to_string(),
+        );
+        env.insert("HERDR_WORKSPACE_ID".to_string(), "w1".to_string());
+        let result = handle_start(
+            &shared,
+            json!({
+                "configPath": config,
+                "workflow": workflow,
+                "inputs": [["branch", "feature/x"]],
+                "checkout": repo,
+                "target": null,
+                "env": env,
+                "herdr": true,
+            }),
+        );
+        let error = result.expect_err("two agents exceed maxLiveAgents: 1");
+        assert!(error.message.contains("maxLiveAgents"), "{error:?}");
+        assert_eq!(fake.methods(), Vec::<String>::new());
+        let _ = std::fs::remove_file(socket);
+    }
+
     fn wait_until(store: &Store, run_id: &str, what: impl Fn(&RunRecord, &[String]) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {

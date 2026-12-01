@@ -62,6 +62,8 @@ toolchain -> dependencies -> generate
 
 jobの同時実行数、常駐service数、Agent数は別々に制限する。常駐serviceがjob用の枠を保持し続け、後続のテストが起動できなくなる状態を避ける。
 
+Agentは`idle`・`done`を観測しても成功にならず、枠が空くことを判定できない。そのため、Runが起動するAgentの数が`execution.maxLiveAgents`を超える場合は、空きを待たせず、worktree作成などの外部操作の前にRunを拒否する。
+
 実行可能タスクの選択はTask ID順を既定とし、同じ計画で起動順の説明が変わらないようにする。開始前にはcheckout単位と利用リソース単位のロックも確認する。
 
 プラグインが自動投入する、同じcheckoutへ書き込むAgentの作業やコード生成処理の並行実行は、設定者が共有書き込みを許可した場合に限る。利用者の手動操作まで排他制御できるとは扱わない。複数の独立した実装作業には別Runと別worktreeを使う。

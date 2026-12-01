@@ -28,6 +28,8 @@ Herdrの`validate` actionと`up`の端末画面が、対象workspaceではなく
 
 `files.copy`の一時ファイルとバックアップを、既存の名前と重ならないよう排他作成するようにした。これまでは固定名を使っていたため、同名の既存ファイルを上書きし、symlinkならcheckout外のファイルへ書き込むおそれがあった。
 
+`execution.maxLiveAgents`を実行時に適用する。これまでは値を検証するだけで、計画したAgentをすべて起動していた。起動するAgentが上限を超えるRunは、外部操作の前に拒否する。
+
 `up --herdr`が作成要求したブランチの記録が残り続け、そのブランチの以後の`worktree.created`・`worktree.opened`イベントを無視していた不具合を直した。作成中の記録は作成要求の応答後に消し、作成したcheckoutはパスとディレクトリ世代で識別する。
 
 `waitFor`の`http`も、`tcp`と同じく`timeoutSeconds`・`intervalMilliseconds`・`consecutiveSuccesses`に`1`以上を求める。これまでは`consecutiveSuccesses: 0`で失敗した確認でもreadyになっていた。`0`を指定した既存の設定は検証で拒否される。

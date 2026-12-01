@@ -43,6 +43,10 @@ pub enum SessionError {
         "agent task {task:?} depends on {dependency:?}, which is not a bootstrap task; agents start when the layout is created after initialization"
     )]
     AgentDependency { task: String, dependency: String },
+    #[error(
+        "the run would start {count} agents, more than execution.maxLiveAgents ({max}); agents are never released by finishing, so the run is rejected"
+    )]
+    TooManyAgents { count: usize, max: u32 },
     #[error("checkout {path} is not usable: {message}")]
     Checkout { path: PathBuf, message: String },
     #[error(
@@ -210,6 +214,15 @@ pub fn prepare_run(request: RunRequest<'_>, run_id: String) -> Result<PreparedRu
             }
             agents.push(id.clone());
         }
+    }
+    // Agentはidle・doneでも成功にならず枠が空かないため、待たせずに外部操作の前で拒否する。
+    if let Some(max) = request.spec.execution.max_live_agents
+        && agents.len() > max as usize
+    {
+        return Err(SessionError::TooManyAgents {
+            count: agents.len(),
+            max,
+        });
     }
     let selected: BTreeSet<TaskId> = selected
         .into_iter()
