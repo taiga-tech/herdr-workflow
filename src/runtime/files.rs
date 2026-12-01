@@ -3,6 +3,8 @@
 //! すべての規則を先に検査し、一つでも違反があればファイルを変更しない。コピー中に
 //! 失敗した場合は、この操作で記録した変更だけを逆順に戻す。
 
+use std::fs::{File, OpenOptions};
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use crate::config::model::{FilesConfig, IfExistsPolicy};
@@ -129,6 +131,41 @@ fn rollback(changes: Vec<Change>) -> Vec<String> {
     unrecovered
 }
 
+/// `dir`に`.{name}.herdr-workflow.<pid>.<n>.{kind}`を排他作成する。既存のファイルや
+/// symlinkがある名前は使わず、上書きもsymlinkの追跡もしない。
+fn create_unique(dir: &Path, name: &str, kind: &str) -> std::io::Result<(PathBuf, File)> {
+    let pid = std::process::id();
+    for attempt in 0..100 {
+        let path = dir.join(format!(".{name}.herdr-workflow.{pid}.{attempt}.{kind}"));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        ErrorKind::AlreadyExists,
+        "no unused staging file name",
+    ))
+}
+
+/// `from`の内容と権限を、`dir`に排他作成した一時ファイルへ写す。
+fn stage_copy(from: &Path, dir: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let (tmp, mut file) = create_unique(dir, name, "tmp")?;
+    let copied = (|| {
+        let mut source = File::open(from)?;
+        std::io::copy(&mut source, &mut file)?;
+        file.set_permissions(source.metadata()?.permissions())
+    })();
+    match copied {
+        Ok(()) => Ok(tmp),
+        Err(error) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(error)
+        }
+    }
+}
+
 /// `source`(main worktree)から`checkout`へ許可されたファイルをコピーする。
 pub fn apply(files: &FilesConfig, source: &Path, checkout: &Path) -> Result<CopyReport, CopyError> {
     apply_with_hook(files, source, checkout, &mut |_| Ok(()))
@@ -248,15 +285,22 @@ fn apply_with_hook(
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let tmp = parent.join(format!(".{name}.herdr-workflow.tmp"));
-        if let Err(error) = std::fs::copy(&item.from, &tmp) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(io_failure(&item.to, &error, changes));
-        }
+        let tmp = match stage_copy(&item.from, parent, &name) {
+            Ok(tmp) => tmp,
+            Err(error) => return Err(io_failure(&item.to, &error, changes)),
+        };
         if item.replace {
-            let backup = parent.join(format!(".{name}.herdr-workflow.bak"));
+            // 自分で排他作成した空ファイルを置き換えるため、既存のファイルを消さない。
+            let backup = match create_unique(parent, &name, "bak") {
+                Ok((backup, _)) => backup,
+                Err(error) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(io_failure(&item.to, &error, changes));
+                }
+            };
             if let Err(error) = std::fs::rename(&item.to, &backup) {
                 let _ = std::fs::remove_file(&tmp);
+                let _ = std::fs::remove_file(&backup);
                 return Err(io_failure(&item.to, &error, changes));
             }
             changes.push(Change::Replaced {
@@ -419,7 +463,66 @@ mod tests {
             std::fs::read_to_string(wt.join(".env.local")).unwrap(),
             "TOKEN=1\n"
         );
-        assert!(!wt.join("..env.local.herdr-workflow.bak").exists());
+        assert_eq!(staging_entries(&wt), Vec::<String>::new());
+    }
+
+    fn staging_entries(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".herdr-workflow."))
+            .collect()
+    }
+
+    #[test]
+    fn staging_files_never_clobber_or_follow_existing_entries() {
+        // 一時ファイル・バックアップと同じ名前の既存エントリ(checkout外へのsymlinkを含む)を
+        // 上書きも追跡もしない。
+        let (tmp, repo, wt) = setup();
+        let outside = tmp.0.join("outside");
+        std::fs::write(&outside, "outside\n").unwrap();
+        std::fs::write(wt.join(".env.local"), "OLD\n").unwrap();
+        let pid = std::process::id();
+        std::os::unix::fs::symlink(
+            &outside,
+            wt.join(format!("..env.local.herdr-workflow.{pid}.0.tmp")),
+        )
+        .unwrap();
+        std::fs::write(
+            wt.join(format!("..env.local.herdr-workflow.{pid}.0.bak")),
+            "user\n",
+        )
+        .unwrap();
+        let before = {
+            let mut entries = staging_entries(&wt);
+            entries.sort();
+            entries
+        };
+
+        apply(
+            &config(vec![rule(
+                ".env.local",
+                ".env.local",
+                Some(IfExistsPolicy::Replace),
+            )]),
+            &repo,
+            &wt,
+        )
+        .unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(wt.join(".env.local")).unwrap(),
+            "TOKEN=1\n"
+        );
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outside\n");
+        assert_eq!(
+            std::fs::read_to_string(wt.join(format!("..env.local.herdr-workflow.{pid}.0.bak")))
+                .unwrap(),
+            "user\n"
+        );
+        let mut after = staging_entries(&wt);
+        after.sort();
+        assert_eq!(after, before, "only the pre-existing entries remain");
     }
 
     #[test]
